@@ -33,8 +33,10 @@ public class BlockBreakListener extends SilkSpawnersListener<BlockBreakEvent> {
             return;
         }
 
-        ItemStack[] itemsInHand = plugin.getBukkitHandler().getItemsInHand(p);
-        if(!itemHasSilktouch(itemsInHand)){
+        // Only the main-hand tool counts for mining (vanilla behavior). Scanning both
+        // hands let a player carry a silk-touch pickaxe in the off-hand while mining
+        // with the main-hand and still get the spawner drop.
+        if(!itemHasSilktouch(p.getInventory().getItemInMainHand())){
             destroySpawner(p, e);
             return;
         }
@@ -64,19 +66,14 @@ public class BlockBreakListener extends SilkSpawnersListener<BlockBreakEvent> {
         else new Explosion(p, e.getBlock().getWorld(), e.getBlock().getLocation(), new ConfigValue<Integer>(PluginConfig.SPAWNER_EXPLOSION_NORMAL).get());
     }
 
-    private boolean itemHasSilktouch(ItemStack[] items) {
-        return itemHasSilktouch(items, 0);
-    }
+    private boolean itemHasSilktouch(ItemStack item) {
+        if(item == null) return !new ConfigValue<Boolean>(PluginConfig.SPAWNER_PICKAXE_REQUIRED).get()
+                && !new ConfigValue<Boolean>(PluginConfig.SPAWNER_SILKTOUCH_REQUIRED).get();
 
-    private boolean itemHasSilktouch(ItemStack[] items, int i) {
-        if(items.length == i) return false;
-
-        boolean isPickaxe = items[i].getType().toString().contains("PICKAXE")
+        boolean isPickaxe = item.getType().toString().contains("PICKAXE")
                 || !new ConfigValue<Boolean>(PluginConfig.SPAWNER_PICKAXE_REQUIRED).get();
-        boolean hasSilktouch = items[i].containsEnchantment(Enchantment.SILK_TOUCH)
+        boolean hasSilktouch = item.containsEnchantment(Enchantment.SILK_TOUCH)
                 || !new ConfigValue<Boolean>(PluginConfig.SPAWNER_SILKTOUCH_REQUIRED).get();
-        if(isPickaxe && hasSilktouch) return true;
-
-        return itemHasSilktouch(items, i + 1);
+        return isPickaxe && hasSilktouch;
     }
 }
