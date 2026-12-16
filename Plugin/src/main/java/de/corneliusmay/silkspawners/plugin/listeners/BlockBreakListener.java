@@ -1,79 +1,110 @@
 package de.corneliusmay.silkspawners.plugin.listeners;
 
-import de.corneliusmay.silkspawners.plugin.events.SpawnerBreakEvent;
-import de.corneliusmay.silkspawners.plugin.config.handler.ConfigValue;
+import de.corneliusmay.silkspawners.api.events.SpawnerBreakEvent;
+import de.corneliusmay.silkspawners.api.events.SpawnerDropEvent;
 import de.corneliusmay.silkspawners.plugin.config.PluginConfig;
-import de.corneliusmay.silkspawners.plugin.listeners.handler.SilkSpawnersListener;
+import de.corneliusmay.silkspawners.plugin.explosion.Explosion;
+import de.corneliusmay.silkspawners.plugin.locale.LocaleHandler;
+import de.corneliusmay.silkspawners.plugin.spawner.SilkDropCheck;
 import de.corneliusmay.silkspawners.plugin.spawner.Spawner;
-import de.corneliusmay.silkspawners.plugin.utils.Explosion;
+import de.corneliusmay.silkspawners.plugin.spawner.SpawnerFactory;
+import de.corneliusmay.silkspawners.spi.platform.ServerPlatform;
+import java.util.concurrent.ThreadLocalRandom;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.bukkit.Bukkit;
-import org.bukkit.enchantments.Enchantment;
+import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.inventory.ItemStack;
+import org.weftkit.wiring.Singleton;
+import org.weftkit.wiring.Wired;
 
-public class BlockBreakListener extends SilkSpawnersListener<BlockBreakEvent> {
+@Wired
+@Singleton
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
+class BlockBreakListener implements Listener {
 
-    @Override @EventHandler(priority = EventPriority.HIGHEST)
-    protected void onCall(BlockBreakEvent e) {
-        if(e.isCancelled()) return;
+    private final PluginConfig config;
 
-        Spawner spawner = new Spawner(plugin, e.getBlock());
-        if(!spawner.isValid()){
-            return;
-        }
+    private final SpawnerFactory spawnerFactory;
 
+    private final SilkDropCheck silkDropCheck;
+
+    private final LocaleHandler locale;
+
+    private final ServerPlatform platform;
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onCall(BlockBreakEvent e) {
+        if (e.isCancelled()) return;
+
+        spawnerFactory.fromBlock(e.getBlock()).ifPresent(spawner -> handleSpawnerBreak(e, spawner));
+    }
+
+    private void handleSpawnerBreak(BlockBreakEvent e, Spawner spawner) {
         Player p = e.getPlayer();
-        if(!p.hasPermission("silkspawners.break." + spawner.serializedEntityType())
-                && !p.hasPermission("silkspawners.break.*")
-                && !new ConfigValue<Boolean>(PluginConfig.SPAWNER_PERMISSION_DISABLE_DESTROY).get()) {
-            destroySpawner(p, e);
+        if (p.getGameMode() == GameMode.CREATIVE) return;
+
+        if (!silkDropCheck.canSilkDrop(p, spawner)) {
+            destroySpawner(p, e, spawner);
             return;
         }
 
-        // Only the main-hand tool counts for mining (vanilla behavior). Scanning both
-        // hands let a player carry a silk-touch pickaxe in the off-hand while mining
-        // with the main-hand and still get the spawner drop.
-        if(!itemHasSilktouch(p.getInventory().getItemInMainHand())){
-            destroySpawner(p, e);
+        int dropChance = config.SPAWNER_DROP_CHANCE.get();
+        SpawnerDropEvent dropEvent = new SpawnerDropEvent(
+                p, spawner, e.getBlock().getLocation(), spawner.getItemStack(), dropChance, spawnerFactory::snapshot);
+        Bukkit.getPluginManager().callEvent(dropEvent);
+
+        if (dropEvent.isCancelled()) return;
+
+        if (ThreadLocalRandom.current().nextDouble() * 100 > dropEvent.getDropChance()) {
+            destroySpawner(p, e, spawner);
             return;
         }
 
-        int dropChance = new ConfigValue<Integer>(PluginConfig.SPAWNER_DROP_CHANCE).get();
-        if(Math.random() > dropChance / 100F) {
-            destroySpawner(p, e);
-            return;
-        }
-
-        SpawnerBreakEvent event = new SpawnerBreakEvent(p, spawner, e.getBlock().getLocation(), plugin);
+        SpawnerBreakEvent event =
+                new SpawnerBreakEvent(p, spawner, e.getBlock().getLocation(), spawnerFactory::snapshot);
         Bukkit.getPluginManager().callEvent(event);
 
-        if(event.isCancelled()) {
+        if (event.isCancelled()) {
             e.setCancelled(true);
             return;
         }
+
         e.setExpToDrop(0);
-        p.getWorld().dropItemNaturally(e.getBlock().getLocation(), event.getSpawner().getItemStack());
-    }
 
-    private void destroySpawner(Player p, BlockBreakEvent e) {
-        if(!new ConfigValue<Boolean>(PluginConfig.SPAWNER_DESTROYABLE).get()) {
-            e.setCancelled(true);
-            if(new ConfigValue<Boolean>(PluginConfig.SPAWNER_MESSAGE_DENY_DESTROY).get()) p.sendMessage(plugin.getLocale().getMessage("SPAWNER_DESTROY_DENIED"));
+        ItemStack spawnerItem = !dropEvent.hasCustomDrop() && event.hasReplacedSpawner()
+                ? event.getSpawner().getItemStack()
+                : dropEvent.getDrop();
+        if (new Explosion(config.SPAWNER_EXPLOSION_SILKTOUCH, config.SPAWNER_EXPLOSION_ALL).applies(p)) {
+            platform.runTaskLater(e.getBlock().getLocation(), () -> dropItem(e, spawnerItem), 2);
+        } else {
+            p.getWorld().dropItemNaturally(e.getBlock().getLocation(), spawnerItem);
         }
-        else new Explosion(p, e.getBlock().getWorld(), e.getBlock().getLocation(), new ConfigValue<Integer>(PluginConfig.SPAWNER_EXPLOSION_NORMAL).get());
     }
 
-    private boolean itemHasSilktouch(ItemStack item) {
-        if(item == null) return !new ConfigValue<Boolean>(PluginConfig.SPAWNER_PICKAXE_REQUIRED).get()
-                && !new ConfigValue<Boolean>(PluginConfig.SPAWNER_SILKTOUCH_REQUIRED).get();
+    private void destroySpawner(Player p, BlockBreakEvent e, Spawner spawner) {
+        if (!config.SPAWNER_DESTROYABLE.get()) {
+            e.setCancelled(true);
+            if (config.SPAWNER_MESSAGE_DENY_DESTROY.get()) p.sendMessage(locale.getMessage("SPAWNER_DESTROY_DENIED"));
+            return;
+        }
 
-        boolean isPickaxe = item.getType().toString().contains("PICKAXE")
-                || !new ConfigValue<Boolean>(PluginConfig.SPAWNER_PICKAXE_REQUIRED).get();
-        boolean hasSilktouch = item.containsEnchantment(Enchantment.SILK_TOUCH)
-                || !new ConfigValue<Boolean>(PluginConfig.SPAWNER_SILKTOUCH_REQUIRED).get();
-        return isPickaxe && hasSilktouch;
+        Explosion explosion = new Explosion(config.SPAWNER_EXPLOSION_NORMAL, config.SPAWNER_EXPLOSION_ALL);
+        if (!explosion.applies(p)) return;
+        platform.runTaskLater(e.getBlock().getLocation(), () -> runExplosion(explosion, p, e, spawner), 1);
+    }
+
+    private void dropItem(BlockBreakEvent e, ItemStack spawnerItem) {
+        e.getBlock().getWorld().dropItemNaturally(e.getBlock().getLocation(), spawnerItem);
+    }
+
+    private void runExplosion(Explosion explosion, Player p, BlockBreakEvent e, Spawner spawner) {
+        if (e.isCancelled()) return;
+        explosion.run(p, e.getBlock().getWorld(), e.getBlock().getLocation(), spawner);
     }
 }

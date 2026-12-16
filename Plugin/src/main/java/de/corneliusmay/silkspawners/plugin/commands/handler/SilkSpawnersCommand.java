@@ -1,6 +1,8 @@
 package de.corneliusmay.silkspawners.plugin.commands.handler;
 
-import de.corneliusmay.silkspawners.plugin.SilkSpawners;
+import de.corneliusmay.silkspawners.plugin.locale.LocaleHandler;
+import de.corneliusmay.silkspawners.plugin.message.InteractiveMessages;
+import de.corneliusmay.silkspawners.spi.message.ClickAction;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
@@ -13,7 +15,10 @@ public abstract class SilkSpawnersCommand {
     private SilkSpawnersCommandHandler commandHandler;
 
     @Setter(AccessLevel.PACKAGE)
-    protected SilkSpawners plugin;
+    private LocaleHandler locale;
+
+    @Setter(AccessLevel.PACKAGE)
+    private InteractiveMessages interactive;
 
     @Getter(AccessLevel.PACKAGE)
     private final String command;
@@ -30,20 +35,37 @@ public abstract class SilkSpawnersCommand {
     }
 
     public final boolean hasPermission(CommandSender sender) {
-        if(!requiresPermission) return true;
+        if (!requiresPermission) return true;
         return sender.hasPermission(getPermissionString());
+    }
+
+    public final boolean hasSubPermission(CommandSender sender, String action) {
+        return sender.hasPermission(getPermissionString() + "." + action);
     }
 
     public final String getPermissionString() {
         return commandHandler.getMainCommand() + ".command." + command;
     }
 
-    private String getMessage(String key, Object... args) {
-        return plugin.getLocale().getMessage("COMMAND_" + commandHandler.getMainCommand().toUpperCase() + "_" + command.toUpperCase() + "_" + key, args);
+    protected final String commandString(String... args) {
+        String suffix = args.length == 0 ? "" : " " + String.join(" ", args);
+        return "/" + commandHandler.getMainCommand() + " " + command + suffix;
+    }
+
+    protected final String getMessage(String key, Object... args) {
+        return locale.getMessage(messageKey(key), args);
+    }
+
+    private String messageKey(String key) {
+        return "COMMAND_" + commandHandler.getMainCommand().toUpperCase() + "_" + command.toUpperCase() + "_" + key;
     }
 
     protected final void sendMessage(CommandSender sender, String key, Object... args) {
         sender.sendMessage(getMessage(key, args));
+    }
+
+    protected final void sendInteractive(CommandSender sender, ClickAction action, String key, Object... args) {
+        interactive.send(sender, action, messageKey(key), args);
     }
 
     protected final void sendMessage(Player player, String key, Object... args) {
@@ -51,7 +73,7 @@ public abstract class SilkSpawnersCommand {
     }
 
     public boolean insufficientPermission(CommandSender sender) {
-        sender.sendMessage(plugin.getLocale().getMessage("COMMAND_INSUFFICIENT_PERMISSIONS"));
+        sender.sendMessage(locale.getMessage("COMMAND_INSUFFICIENT_PERMISSIONS"));
         return false;
     }
 
@@ -61,5 +83,4 @@ public abstract class SilkSpawnersCommand {
     }
 
     protected abstract boolean execute(CommandSender sender, String[] args);
-
 }

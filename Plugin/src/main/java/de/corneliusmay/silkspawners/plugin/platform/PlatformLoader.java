@@ -1,34 +1,48 @@
 package de.corneliusmay.silkspawners.plugin.platform;
 
-import de.corneliusmay.silkspawners.api.ServerPlatform;
-import de.corneliusmay.silkspawners.plugin.SilkSpawners;
-import lombok.Getter;
+import de.corneliusmay.silkspawners.plugin.dump.DumpObject;
+import de.corneliusmay.silkspawners.plugin.dump.Dumpable;
+import de.corneliusmay.silkspawners.plugin.loader.ComponentLoader;
+import de.corneliusmay.silkspawners.plugin.utils.Logger;
+import de.corneliusmay.silkspawners.spi.platform.ServerPlatform;
+import lombok.RequiredArgsConstructor;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.weftkit.wiring.Loader;
+import org.weftkit.wiring.Provides;
+import org.weftkit.wiring.Singleton;
+import org.weftkit.wiring.Wired;
 
-public class PlatformLoader {
+@Wired
+@Singleton
+@RequiredArgsConstructor
+class PlatformLoader implements Loader, Dumpable {
 
-    private final SilkSpawners plugin;
+    private final JavaPlugin plugin;
 
-    @Getter
+    private final ComponentLoader<ServerPlatform> loader =
+            new ComponentLoader<>(ServerPlatform.class, "platform", JavaPlugin.class);
+
+    private final Logger logger;
+
     private ServerPlatform serverPlatform;
 
-    public PlatformLoader(SilkSpawners plugin) {
-        this.plugin = plugin;
+    @Provides
+    public ServerPlatform getServerPlatform() {
+        return serverPlatform;
     }
 
-    private Class<?> loadClass(String platformName) throws ClassNotFoundException {
-        return Class.forName("de.corneliusmay.silkspawners.platform." + platformName + ".PlatformImplementation");
+    @Override
+    public void describe(DumpObject<?> writer) {
+        writer.section("platform")
+                .value("implementation", serverPlatform.getClass().getName());
     }
 
-    public void load() {
+    @Override
+    public boolean load() {
+        logger.info("Loading server platform");
         String platform = Server.isFolia() ? "folia" : "bukkit";
-        try {
-            Class<?> clazz = loadClass(platform);
-            this.serverPlatform = (ServerPlatform) clazz.getConstructor(JavaPlugin.class).newInstance(this.plugin);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-
-        plugin.getLog().info("Initialized plugin for " + platform + " server");
+        this.serverPlatform = loader.instantiate(platform + ".PlatformImplementation", plugin);
+        logger.info("Initialized plugin for " + platform + " server");
+        return true;
     }
 }

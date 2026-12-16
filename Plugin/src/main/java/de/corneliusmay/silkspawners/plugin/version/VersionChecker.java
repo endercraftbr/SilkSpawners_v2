@@ -1,92 +1,162 @@
 package de.corneliusmay.silkspawners.plugin.version;
 
 import com.google.common.base.Preconditions;
-import de.corneliusmay.silkspawners.plugin.SilkSpawners;
-import lombok.Getter;
-
+import de.corneliusmay.silkspawners.plugin.config.PluginConfig;
+import de.corneliusmay.silkspawners.plugin.dump.DumpObject;
+import de.corneliusmay.silkspawners.plugin.dump.Dumpable;
+import de.corneliusmay.silkspawners.plugin.utils.Http;
+import de.corneliusmay.silkspawners.plugin.utils.Logger;
+import de.corneliusmay.silkspawners.plugin.utils.Schedule;
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Arrays;
-import java.util.concurrent.TimeUnit;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
+import org.bukkit.plugin.Plugin;
+import org.weftkit.wiring.Loader;
+import org.weftkit.wiring.Singleton;
+import org.weftkit.wiring.Wired;
 
-public class VersionChecker {
+@Wired
+@Singleton
+@RequiredArgsConstructor
+public class VersionChecker implements Loader, Dumpable {
 
-    private final SilkSpawners plugin;
-    private final HttpClient client;
+    private final PluginConfig config;
 
-    @Getter
-    private String latestVersion;
+    public static final String DOWNLOAD_URL = "https://modrinth.com/plugin/silkspawners";
 
-    private Thread thread;
+    private static final URI LATEST_RELEASE_URI =
+            URI.create("https://api.github.com/repos/CorneliusMa/SilkSpawners_v2/releases/latest");
 
-    public VersionChecker(SilkSpawners plugin) {
-        this.plugin = plugin;
-        client = HttpClient.newHttpClient();
-    }
+    private static final Pattern RELEASE_TAG_PATTERN = Pattern.compile("\"tag_name\":\"v([0-9.]+)\"");
 
-    public void start(int interval) {
-        Preconditions.checkState(thread == null);
-        thread = new Thread(() -> run(interval));
-        thread.start();
-    }
+    private final Http http;
 
-    public void stop() {
-    if (this.thread != null) {
-        this.thread.interrupt();
-    }
-    }
+    private final Plugin plugin;
 
-    private void run(int interval) {
-        try {
-            while (true) {
-                plugin.getLog().info("Checking for updates");
-                if (!update()) plugin.getLog().error("Error getting latest version");
-                else if (!check())
-                    plugin.getLog().warn("§eUpdate available! Download at https://www.spigotmc.org/resources/silkspawners.60063/ §f\nInstalled version: v" + getInstalledVersion() + "\nLatest version: v" + latestVersion);
-                else plugin.getLog().info("The plugin is up to date (Current release v" + latestVersion + ")");
-                TimeUnit.HOURS.sleep(interval);
-            }
-        } catch (InterruptedException ignored) {
-        }
-    }
+    private final Logger logger;
 
-    private boolean update() throws InterruptedException {
-        try {
-            Pattern pattern = Pattern.compile("\"tag_name\":\"v([0-9\\.]+)\"");
-            HttpRequest request = HttpRequest.newBuilder().uri(URI.create("https://api.github.com/repos/CorneliusMa/SilkSpawners_v2/releases/latest")).GET().build();
-            String latestVersionData = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
-            Matcher matcher = pattern.matcher(latestVersionData);
-            if (matcher.find()) {
-                latestVersion = matcher.group(1);
-                return true;
-            }
-            return false;
-        } catch (IOException ex) {
-            ex.printStackTrace();
-            return false;
-        }
-    }
+    private volatile String latestVersion;
 
-    public boolean check() {
-        Integer[] installedVersion = castVersionString(getInstalledVersion());
-        Integer[] latestVersion = castVersionString(this.latestVersion);
-        for (int i = 0; i < latestVersion.length; i++) {
-            if (i >= installedVersion.length) return true;
-            if (latestVersion[i] > installedVersion[i]) return false;
-        }
-        return true;
-    }
+    private Schedule schedule;
 
     public String getInstalledVersion() {
         return plugin.getDescription().getVersion();
     }
 
-    private Integer[] castVersionString(String version) {
-        return Arrays.stream(version.split("\\.")).map((Integer::parseInt)).toArray(Integer[]::new);
+    @Override
+    public boolean load() {
+        start();
+        return true;
+    }
+
+    public Optional<String> getAvailableUpdate() {
+        return Optional.ofNullable(latestVersion).filter(latest -> !isUpToDate(latest));
+    }
+
+    @Override
+    public void describe(DumpObject<?> writer) {
+        writer.section("plugin")
+                .value("version", getInstalledVersion())
+                .value("latest", latestVersion == null ? "unknown" : latestVersion)
+                .value("update", updateStatus());
+    }
+
+    private String updateStatus() {
+        if (!config.UPDATE_CHECK_ENABLED.get()) return "checking disabled";
+        String latest = latestVersion;
+        if (latest == null) return "unknown";
+        return isUpToDate(latest) ? "up to date" : "available";
+    }
+
+    public synchronized void restart() {
+        Optional<Duration> interval = configuredInterval();
+        if (schedule != null && interval.isPresent() && schedule.isRunning(interval.get())) return;
+        stop();
+        start();
+    }
+
+    public synchronized void stop() {
+        if (schedule == null) return;
+        logger.info("Stopping version checker");
+        schedule.stop();
+        schedule = null;
+    }
+
+    @Override
+    public void unload() {
+        stop();
+    }
+
+    private synchronized void start() {
+        Optional<Duration> interval = configuredInterval();
+        if (interval.isPresent()) start(interval.get());
+        else logger.warn("Update checking is disabled");
+    }
+
+    private Optional<Duration> configuredInterval() {
+        if (!config.UPDATE_CHECK_ENABLED.get()) return Optional.empty();
+        return Optional.of(Duration.ofHours(config.UPDATE_CHECK_INTERVAL.get()));
+    }
+
+    private void start(Duration interval) {
+        Preconditions.checkState(schedule == null);
+        schedule = new Schedule("SilkSpawners-VersionChecker", interval, this::check);
+    }
+
+    private void check() throws InterruptedException {
+        logger.info("Checking for updates");
+        Optional<String> fetched = fetchLatestVersion();
+        if (fetched.isEmpty()) return;
+        String latest = fetched.get();
+        latestVersion = latest;
+        if (isUpToDate(latest)) logger.info(upToDateMessage(latest));
+        else logger.warn(updateAvailableMessage(latest));
+    }
+
+    private Optional<String> fetchLatestVersion() throws InterruptedException {
+        try {
+            HttpRequest request = http.request(LATEST_RELEASE_URI).GET().build();
+            String body =
+                    http.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Matcher matcher = RELEASE_TAG_PATTERN.matcher(body);
+            if (matcher.find()) return Optional.of(matcher.group(1));
+            logger.error("Error getting latest version");
+            return Optional.empty();
+        } catch (IOException ex) {
+            logger.error("Error getting latest version", ex);
+            return Optional.empty();
+        }
+    }
+
+    private boolean isUpToDate(String latestVersion) {
+        int[] installed = parseVersion(getInstalledVersion());
+        int[] latest = parseVersion(latestVersion);
+        for (int i = 0; i < latest.length; i++) {
+            int installedPart = i < installed.length ? installed[i] : 0;
+            if (latest[i] != installedPart) return latest[i] < installedPart;
+        }
+        return true;
+    }
+
+    private int[] parseVersion(String version) {
+        return Arrays.stream(version.split("\\.")).mapToInt(Integer::parseInt).toArray();
+    }
+
+    private String updateAvailableMessage(String latestVersion) {
+        return "§eUpdate available! Download at " + DOWNLOAD_URL + " §f\nInstalled version: v"
+                + getInstalledVersion()
+                + "\nLatest version: v"
+                + latestVersion;
+    }
+
+    private String upToDateMessage(String latestVersion) {
+        return "The plugin is up to date (Current release v" + latestVersion + ")";
     }
 }

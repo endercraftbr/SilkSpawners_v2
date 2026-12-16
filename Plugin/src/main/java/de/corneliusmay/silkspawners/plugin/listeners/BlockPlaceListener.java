@@ -1,56 +1,63 @@
 package de.corneliusmay.silkspawners.plugin.listeners;
 
-import de.corneliusmay.silkspawners.plugin.events.SpawnerPlaceEvent;
-import de.corneliusmay.silkspawners.plugin.config.handler.ConfigValue;
+import de.corneliusmay.silkspawners.api.events.SpawnerPlaceEvent;
 import de.corneliusmay.silkspawners.plugin.config.PluginConfig;
-import de.corneliusmay.silkspawners.plugin.listeners.handler.SilkSpawnersListener;
+import de.corneliusmay.silkspawners.plugin.locale.LocaleHandler;
+import de.corneliusmay.silkspawners.plugin.spawner.EditedSpawners;
 import de.corneliusmay.silkspawners.plugin.spawner.Spawner;
+import de.corneliusmay.silkspawners.plugin.spawner.SpawnerFactory;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.bukkit.Bukkit;
-import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.weftkit.wiring.Singleton;
+import org.weftkit.wiring.Wired;
 
-import java.util.List;
+@Wired
+@Singleton
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
+class BlockPlaceListener implements Listener {
 
-public class BlockPlaceListener extends SilkSpawnersListener<BlockPlaceEvent> {
+    private final PluginConfig config;
 
-    private final List<Block> editedSpawners;
+    private final SpawnerFactory spawnerFactory;
 
-    public BlockPlaceListener(List<Block> editedSpawners){
-        this.editedSpawners = editedSpawners;
+    private final LocaleHandler locale;
+
+    private final EditedSpawners editedSpawners;
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onCall(BlockPlaceEvent e) {
+        if (e.isCancelled()) return;
+
+        spawnerFactory.fromItem(e.getItemInHand()).ifPresent(spawner -> handleSpawnerPlace(e, spawner));
     }
 
-    @Override @EventHandler(priority = EventPriority.HIGHEST)
-    protected void onCall(BlockPlaceEvent e) {
-        if(e.isCancelled()) return;
-
+    private void handleSpawnerPlace(BlockPlaceEvent e, Spawner spawner) {
         Player p = e.getPlayer();
 
-        // Use the hand the event reports as having placed the block. Reading from
-        // getItemsInHand(player) and scanning both hands let a modded client place
-        // an off-hand spawner while the plugin wrote the main-hand entity type onto
-        // the block — converting one spawner type into another.
-        Spawner spawner = new Spawner(plugin, e.getItemInHand());
-        if(!spawner.isValid()) return;
-
-        if(!p.hasPermission("silkspawners.place." + spawner.serializedEntityType())
+        if (!p.hasPermission("silkspawners.place." + spawner.serializedEntityType())
                 && !p.hasPermission("silkspawners.place.*")
-                && !new ConfigValue<Boolean>(PluginConfig.SPAWNER_PERMISSION_DISABLE_PLACE).get()) {
+                && !config.SPAWNER_PERMISSION_DISABLE_PLACE.get()) {
             e.setCancelled(true);
-            if(new ConfigValue<Boolean>(PluginConfig.SPAWNER_MESSAGE_DENY_PLACE).get()) p.sendMessage(plugin.getLocale().getMessage("SPAWNER_PLACE_DENIED"));
+            if (config.SPAWNER_MESSAGE_DENY_PLACE.get()) p.sendMessage(locale.getMessage("SPAWNER_PLACE_DENIED"));
             return;
         }
 
-        SpawnerPlaceEvent event = new SpawnerPlaceEvent(p, spawner, e.getBlock().getLocation(), plugin);
+        SpawnerPlaceEvent event =
+                new SpawnerPlaceEvent(p, spawner, e.getBlock().getLocation(), spawnerFactory::snapshot);
         Bukkit.getPluginManager().callEvent(event);
 
-        if(event.isCancelled()) {
+        if (event.isCancelled()) {
             e.setCancelled(true);
             return;
         }
-        this.editedSpawners.add(e.getBlock());
-        event.getSpawner().setSpawnerBlockType(e.getBlock(), this.editedSpawners);
+        this.editedSpawners.beginEdit(e.getBlock().getLocation());
+        Spawner placed = spawnerFactory.of(event.getSpawner());
+        spawnerFactory.applyToBlock(placed, e.getBlock());
     }
 }

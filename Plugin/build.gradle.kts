@@ -1,26 +1,38 @@
-group = "de.corneliusmay.silkspawners"
-version = "2.3.3"
-
 plugins {
-    id("com.gradleup.shadow") version "8.3.6"
+    id("silkspawners.java-conventions")
+    id("silkspawners.locale-signatures")
+    alias(libs.plugins.shadow)
 }
 
-var bukkit = "org.bukkit:bukkit:1.15.2-R0.1-SNAPSHOT"
+version = providers.gradleProperty("pluginVersion").get()
+
+val shadowJarArtifact = configurations.create("shadowJarArtifact") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+
+artifacts {
+    add(shadowJarArtifact.name, tasks.named("shadowJar"))
+}
+
+val nonCoreModules = setOf("Plugin", "ApiExample", "Publication")
+val coreModules = rootProject.subprojects
+    .filter { it.subprojects.isEmpty() && it.name !in nonCoreModules }
+    .map { it.path }
 
 dependencies {
-    compileOnly(bukkit)
+    compileOnly(libs.bukkit)
+    annotationProcessor(libs.weftkit.processor)
+    annotationProcessor(libs.weftkit.bukkit)
 
-    implementation("org.bstats:bstats-bukkit:3.0.0")
+    implementation(libs.weftkit.bukkit)
+    implementation(libs.bstats.bukkit)
+    implementation(libs.adventure.minimessage)
+    implementation(libs.adventure.serializer.legacy)
 
-    implementation(project(":API"))
-    implementation(project(":PlatformBukkit"))
-    implementation(project(":PlatformFolia"))
-    implementation(project(":v1_8_4"))
-    implementation(project(":v1_9_4"))
-    implementation(project(":v1_12_0"))
-    implementation(project(":v1_13_1"))
-    implementation(project(":v1_20_5"))
-    implementation(project(":v1_21_11"))
+    coreModules.forEach { module ->
+        implementation(project(module))
+    }
 }
 
 tasks {
@@ -28,19 +40,28 @@ tasks {
         dependsOn(shadowJar)
     }
     processResources {
+        val pluginVersion = project.version.toString()
+        inputs.property("pluginVersion", pluginVersion)
         filesMatching("plugin.yml") {
-            expand(project.properties)
+            expand(mapOf("project" to mapOf("version" to pluginVersion)))
         }
     }
     shadowJar {
-        dependsOn(processResources)
         destinationDirectory.set(rootProject.layout.buildDirectory.dir("libs"))
         archiveBaseName.set("SilkSpawners_v2")
         archiveClassifier.set("")
         archiveVersion.set("")
-        relocate("org.bstats", "de.corneliusmay.silkspawners.plugin")
+        minimize {
+            coreModules.forEach { moduleName ->
+                exclude(project(moduleName))
+            }
+        }
+        relocate("org.bstats", "de.corneliusmay.silkspawners.plugin.lib.org.bstats")
+        relocate("net.kyori", "de.corneliusmay.silkspawners.plugin.lib.net.kyori")
+        relocate("org.weftkit", "de.corneliusmay.silkspawners.plugin.lib.org.weftkit")
         dependencies {
-            exclude(dependency(bukkit))
+            val bukkit = libs.bukkit.get()
+            exclude(dependency("${bukkit.group}:${bukkit.name}:${bukkit.version}"))
         }
     }
 }

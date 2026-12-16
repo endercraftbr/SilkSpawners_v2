@@ -1,47 +1,64 @@
 package de.corneliusmay.silkspawners.plugin.version;
 
-import de.corneliusmay.silkspawners.api.Bukkit;
-import de.corneliusmay.silkspawners.plugin.SilkSpawners;
-import lombok.Getter;
-
 import static de.corneliusmay.silkspawners.plugin.version.MinecraftVersionChecker.getBukkitVersion;
 
-public class CrossVersionHandler {
+import de.corneliusmay.silkspawners.plugin.dump.DumpObject;
+import de.corneliusmay.silkspawners.plugin.dump.Dumpable;
+import de.corneliusmay.silkspawners.plugin.loader.ComponentLoader;
+import de.corneliusmay.silkspawners.plugin.utils.Logger;
+import de.corneliusmay.silkspawners.spi.version.VersionAdapter;
+import lombok.RequiredArgsConstructor;
+import org.weftkit.wiring.Loader;
+import org.weftkit.wiring.Provides;
+import org.weftkit.wiring.Singleton;
+import org.weftkit.wiring.Wired;
 
-    private final SilkSpawners plugin;
+@Wired
+@RequiredArgsConstructor
+@Singleton
+class CrossVersionHandler implements Loader, Dumpable {
 
-    @Getter
-    private Bukkit bukkitHandler;
+    private final Logger logger;
 
-    public CrossVersionHandler(SilkSpawners plugin) {
-        this.plugin = plugin;
+    private final ComponentLoader<VersionAdapter> loader = new ComponentLoader<>(VersionAdapter.class, "bukkit");
+
+    private VersionAdapter versionAdapter;
+
+    @Provides
+    public VersionAdapter getVersionAdapter() {
+        return versionAdapter;
     }
 
-    private boolean disablePlugin(String message) {
-        plugin.getLog().error(message);
-        plugin.getLog().warn("Disabling plugin due to version incompatibility");
-        plugin.getPluginLoader().disablePlugin(plugin);
+    @Override
+    public void describe(DumpObject<?> writer) {
+        writer.section("version-adapter")
+                .value("implementation", versionAdapter.getClass().getName());
+    }
+
+    private boolean fail(String message) {
+        logger.error(message);
+        logger.warn("Disabling plugin due to version incompatibility");
         return false;
     }
 
-    private Class<?> loadClass(String className) throws ClassNotFoundException {
-        return Class.forName("de.corneliusmay.silkspawners." + className);
-    }
-
+    @Override
     public boolean load() {
-        String bukkitVersion = getBukkitVersion();
-        if (bukkitVersion == null) {
-            return disablePlugin("The detected Server Version (" + MinecraftVersion.getVersion() + ") is too old for the currently installed version of SilkSpawners");
-        }
-
+        logger.info("Loading Cross-Version support");
+        MinecraftVersion version;
         try {
-            Class<?> clazz = loadClass("bukkit." + bukkitVersion + ".BukkitHandler");
-            this.bukkitHandler = (Bukkit) clazz.getConstructor().newInstance();
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+            version = MinecraftVersion.parse(org.bukkit.Bukkit.getBukkitVersion());
+        } catch (IllegalArgumentException ex) {
+            return fail("Could not detect the server version (" + org.bukkit.Bukkit.getBukkitVersion() + ")");
         }
 
-        plugin.getLog().info("Loaded support for version " + MinecraftVersion.getVersion());
+        String bukkitVersion = getBukkitVersion(version);
+        if (bukkitVersion == null) {
+            return fail("The detected Server Version (" + version.getVersion()
+                    + ") is too old for the currently installed version of SilkSpawners");
+        }
+
+        this.versionAdapter = loader.instantiate(bukkitVersion + ".VersionImplementation");
+        logger.info("Loaded support for version " + version.getVersion());
         return true;
     }
 }

@@ -1,42 +1,74 @@
 package de.corneliusmay.silkspawners.plugin.commands;
 
+import de.corneliusmay.silkspawners.plugin.commands.completers.OnlinePlayersTabCompleter;
 import de.corneliusmay.silkspawners.plugin.commands.handler.SilkSpawnersCommand;
 import de.corneliusmay.silkspawners.plugin.commands.handler.StaticTabCompletion;
-import de.corneliusmay.silkspawners.plugin.commands.completers.OnlinePlayersTabCompleter;
+import de.corneliusmay.silkspawners.spi.platform.ServerPlatform;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.permissions.PermissionAttachment;
+import org.bukkit.plugin.Plugin;
+import org.weftkit.wiring.Wired;
 
-public class ExplosionCommand extends SilkSpawnersCommand {
+@Wired
+class ExplosionCommand extends SilkSpawnersCommand {
 
-    public ExplosionCommand() {
-        super("explosion", true, new StaticTabCompletion("enable", "disable", "setting"), new OnlinePlayersTabCompleter());
+    private final Plugin attachmentPlugin;
+
+    private final ServerPlatform platform;
+
+    ExplosionCommand(Plugin attachmentPlugin, ServerPlatform platform) {
+        super(
+                "explosion",
+                true,
+                new StaticTabCompletion("enable", "disable", "setting"),
+                new OnlinePlayersTabCompleter());
+        this.attachmentPlugin = attachmentPlugin;
+        this.platform = platform;
     }
 
     @Override
     protected boolean execute(CommandSender sender, String[] args) {
-        if(args.length != 2) return invalidSyntax(sender);
+        if (args.length != 2) return invalidSyntax(sender);
 
         Player p = Bukkit.getPlayer(args[1]);
-        if(p == null) {
+        if (p == null) {
             sendMessage(sender, "PLAYER_NOT_FOUND", args[1]);
             return false;
         }
 
-        PermissionAttachment attachment = p.addAttachment(plugin);
         switch (args[0].toLowerCase()) {
-            case "enable", "e" -> {
-                attachment.setPermission("silkspawners.explosion", true);
-                sendMessage(sender, "ENABLED", p.getName());
+            case "enable" -> setExplosionPermission(sender, p, true);
+            case "disable" -> setExplosionPermission(sender, p, false);
+            case "setting" -> sendExplosionSetting(sender, p);
+            default -> {
+                return invalidSyntax(sender);
             }
-            case "disable", "d" -> {
-                attachment.setPermission("silkspawners.explosion", false);
-                sendMessage(sender, "DISABLED", p.getName());
-            }
-            case "setting", "s" -> sendMessage(sender, "SETTING_" + (p.hasPermission("silkspawners.explosion")? "ENABLED" : "DISABLED"), p.getName());
-            default -> invalidSyntax(sender);
         }
         return true;
+    }
+
+    private void setExplosionPermission(CommandSender sender, Player p, boolean enabled) {
+        platform.runOnEntity(
+                p,
+                () -> {
+                    p.addAttachment(attachmentPlugin).setPermission("silkspawners.explosion", enabled);
+                    sendMessage(sender, settingName(enabled), p.getName());
+                },
+                () -> sendMessage(sender, "PLAYER_NOT_FOUND", p.getName()));
+    }
+
+    private void sendExplosionSetting(CommandSender sender, Player p) {
+        platform.runOnEntity(
+                p,
+                () -> {
+                    boolean enabled = p.hasPermission("silkspawners.explosion");
+                    sendMessage(sender, "SETTING_" + settingName(enabled), p.getName());
+                },
+                () -> sendMessage(sender, "PLAYER_NOT_FOUND", p.getName()));
+    }
+
+    private String settingName(boolean enabled) {
+        return enabled ? "ENABLED" : "DISABLED";
     }
 }

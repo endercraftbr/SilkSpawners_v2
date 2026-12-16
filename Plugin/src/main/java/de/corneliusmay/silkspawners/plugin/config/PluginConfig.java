@@ -1,84 +1,97 @@
 package de.corneliusmay.silkspawners.plugin.config;
 
+import static de.corneliusmay.silkspawners.plugin.config.ConfigApply.*;
+import static de.corneliusmay.silkspawners.plugin.config.ConfigScope.*;
+
 import de.corneliusmay.silkspawners.plugin.config.formatters.BooleanConfigValue;
 import de.corneliusmay.silkspawners.plugin.config.formatters.IntegerConfigValue;
 import de.corneliusmay.silkspawners.plugin.config.formatters.MessageConfigValue;
-import de.corneliusmay.silkspawners.plugin.config.handler.ConfigValueFormatter;
-import lombok.Getter;
-import org.bukkit.configuration.file.FileConfiguration;
-
+import de.corneliusmay.silkspawners.plugin.config.migrators.InheritValueMigrator;
+import de.corneliusmay.silkspawners.plugin.config.migrators.LegacyDefaultMigrator;
+import de.corneliusmay.silkspawners.plugin.explosion.ExplosionLegacyPowerMigrator;
+import de.corneliusmay.silkspawners.plugin.explosion.ExplosionTier;
+import de.corneliusmay.silkspawners.plugin.explosion.ExplosionTierListConfigValue;
+import de.corneliusmay.silkspawners.plugin.spawner.SpawnerLoreMigrator;
+import de.corneliusmay.silkspawners.plugin.spawner.SpawnerPrefixOldMigrator;
+import java.util.List;
 import java.util.Locale;
 
-public enum PluginConfig {
-    MESSAGE_PREFIX(ConfigScope.MESSAGES, "prefix", "$8[$bSilkSpawners$8]", new MessageConfigValue()),
-    MESSAGE_LOCALE(ConfigScope.MESSAGES, "locale", "en", (ConfigValueFormatter<Locale>) Locale::forLanguageTag, new String[]{ConfigScope.MESSAGES.getPath() + "lcoale"}),
-    SPAWNER_DROP_CHANCE(ConfigScope.SPAWNER, "dropChance", 100, new IntegerConfigValue()),
-    SPAWNER_DESTROYABLE(ConfigScope.SPAWNER, "destroyable", true, new BooleanConfigValue()),
-    SPAWNER_PICKAXE_REQUIRED(ConfigScope.SPAWNER, "pickaxeRequired", true, new BooleanConfigValue()),
-    SPAWNER_SILKTOUCH_REQUIRED(ConfigScope.SPAWNER, "silktouchRequired", true, new BooleanConfigValue()),
-    SPAWNER_ITEM_NAME(ConfigScope.SPAWNER_ITEM, "name", "$dSpawner", new MessageConfigValue()),
-    SPAWNER_ITEM_PREFIX(ConfigScope.SPAWNER_ITEM, "prefix", "$e", value -> value.isEmpty() ? "§f" : new MessageConfigValue().format(value)),
-    SPAWNER_ITEM_PREFIX_OLD(ConfigScope.SPAWNER_ITEM, "prefixOld", "", new MessageConfigValue(), new String[]{ConfigScope.SPAWNER_ITEM.getPath() + "prefix-old"}),
-    SPAWNER_ITEM_LORE(ConfigScope.SPAWNER_ITEM, "lore", new Object[]{new String[0]}, new MessageConfigValue()),
-    SPAWNER_EXPLOSION_NORMAL(ConfigScope.SPAWNER_EXPLOSION, "normal", 0, new IntegerConfigValue()),
-    SPAWNER_EXPLOSION_SILKTOUCH(ConfigScope.SPAWNER_EXPLOSION, "silktouch", 0, new IntegerConfigValue()),
-    SPAWNER_MESSAGE_DENY_DESTROY(ConfigScope.SPAWNER_MESSAGES, "denyDestroy", true, new BooleanConfigValue()),
-    SPAWNER_MESSAGE_DENY_PLACE(ConfigScope.SPAWNER_MESSAGES, "denyPlace", true, new BooleanConfigValue()),
-    SPAWNER_MESSAGE_DENY_CHANGE(ConfigScope.SPAWNER_MESSAGES, "denyChange", true, new BooleanConfigValue()),
-    SPAWNER_PERMISSION_DISABLE_DESTROY(ConfigScope.SPAWNER_PERMISSIONS, "disableDestroy", false, new BooleanConfigValue()),
-    SPAWNER_PERMISSION_DISABLE_PLACE(ConfigScope.SPAWNER_PERMISSIONS, "disablePlace", false, new BooleanConfigValue()),
-    SPAWNER_PERMISSION_DISABLE_CHANGE(ConfigScope.SPAWNER_PERMISSIONS, "disableChange", false, new BooleanConfigValue()),
-    UPDATE_CONFIG_VERSION(ConfigScope.UPDATE, "configVersion", PluginConfig.CONFIG_VERSION, new IntegerConfigValue()),
-    UPDATE_CHECK_ENABLED(ConfigScope.UPDATE_CHECK, "enabled", true, new BooleanConfigValue()),
-    UPDATE_CHECK_INTERVAL(ConfigScope.UPDATE_CHECK, "interval", 24, new IntegerConfigValue()),
-    ;
+public final class PluginConfig extends ConfigDeclaration {
 
-    public static final int CONFIG_VERSION = 2;
+    public static final int CONFIG_VERSION = 4;
 
-    @Getter
-    private FileConfiguration config;
-
-    @Getter
-    private final String path;
-
-    @Getter
-    private final ConfigValueFormatter<?> formatter;
-
-    private final Object[] defaultValue;
-
-    private String[] legacyKeys;
-
-    PluginConfig(ConfigScope scope, String key, Object defaultValue, ConfigValueFormatter<?> formatter) {
-        this.path = scope.getPath() + key;
-        this.defaultValue = new Object[]{defaultValue};
-        this.formatter = formatter;
+    PluginConfig(ConfigRegistry registry) {
+        super(registry);
     }
 
-    PluginConfig(ConfigScope scope, String key, Object[] defaultValue, ConfigValueFormatter<?> formatter) {
-        this.path = scope.getPath() + key;
-        this.defaultValue = defaultValue;
-        this.formatter = formatter;
+    public final ConfigKey<String> MESSAGE_PREFIX = message(MESSAGES, "prefix", "$8[$bSilkSpawners$8]");
+    public final ConfigKey<Locale> MESSAGE_LOCALE = builder(MESSAGES, "locale")
+            .def("en")
+            .legacy(MESSAGES.getPath() + "lcoale")
+            .apply(AFTER_RELOAD)
+            .formatter(Locale::forLanguageTag);
+    public final ConfigKey<Integer> SPAWNER_DROP_CHANCE = integer(SPAWNER, "dropChance", 100, 0, 100);
+    public final ConfigKey<Boolean> SPAWNER_DESTROYABLE = bool(SPAWNER, "destroyable", true);
+    public final ConfigKey<Boolean> SPAWNER_PICKAXE_REQUIRED = bool(SPAWNER, "pickaxeRequired", true);
+    public final ConfigKey<Boolean> SPAWNER_SILKTOUCH_REQUIRED = bool(SPAWNER, "silktouchRequired", true);
+    public final ConfigKey<Integer> SPAWNER_SILKTOUCH_LEVEL =
+            integer(SPAWNER, "silktouchLevel", 1, 1, Integer.MAX_VALUE);
+    public final ConfigKey<String> SPAWNER_ITEM_NAME = builder(SPAWNER_ITEM, "name")
+            .def("$d{entity} Spawner")
+            .migrator(4, new LegacyDefaultMigrator("$dSpawner", "$d{entity} Spawner"))
+            .formatter(new MessageConfigValue());
+    public final ConfigKey<String> SPAWNER_ITEM_COLOR = builder(SPAWNER_ITEM, "color")
+            .def("$e")
+            .migrator(4, new InheritValueMigrator(SPAWNER_ITEM.getPath() + "prefix"))
+            .formatter(new MessageConfigValue());
+    public final ConfigKey<List<String>> SPAWNER_ITEM_PREFIX_OLD = builder(SPAWNER_ITEM, "prefixOld")
+            .def(new String[0])
+            .internal()
+            .legacy(SPAWNER_ITEM.getPath() + "prefix-old")
+            .migrator(4, new SpawnerPrefixOldMigrator(SPAWNER_ITEM.getPath() + "prefix", "$e", "$f"))
+            .listFormatter(new MessageConfigValue());
+    public final ConfigKey<List<String>> SPAWNER_ITEM_LORE = builder(SPAWNER_ITEM, "lore")
+            .def(new String[] {"$7Spawns $e{entity}"})
+            .legacy(SPAWNER_ITEM.getPath() + "prefix")
+            .migrator(4, new SpawnerLoreMigrator(SPAWNER_ITEM.getPath() + "prefix", "$e", "$7Spawns $e{entity}"))
+            .listFormatter(new MessageConfigValue());
+    public final ConfigKey<List<ExplosionTier>> SPAWNER_EXPLOSION_ALL =
+            builder(SPAWNER_EXPLOSION, "all").def(List.of()).formatter(new ExplosionTierListConfigValue());
+    public final ConfigKey<List<ExplosionTier>> SPAWNER_EXPLOSION_NORMAL = builder(SPAWNER_EXPLOSION, "normal")
+            .def(List.of())
+            .migrator(3, new ExplosionLegacyPowerMigrator())
+            .formatter(new ExplosionTierListConfigValue());
+    public final ConfigKey<List<ExplosionTier>> SPAWNER_EXPLOSION_SILKTOUCH = builder(SPAWNER_EXPLOSION, "silktouch")
+            .def(List.of())
+            .migrator(3, new ExplosionLegacyPowerMigrator())
+            .formatter(new ExplosionTierListConfigValue());
+    public final ConfigKey<Boolean> SPAWNER_MESSAGE_DENY_DESTROY = bool(SPAWNER_MESSAGES, "denyDestroy", true);
+    public final ConfigKey<Boolean> SPAWNER_MESSAGE_DENY_PLACE = bool(SPAWNER_MESSAGES, "denyPlace", true);
+    public final ConfigKey<Boolean> SPAWNER_MESSAGE_DENY_CHANGE = bool(SPAWNER_MESSAGES, "denyChange", true);
+    public final ConfigKey<Boolean> SPAWNER_PERMISSION_DISABLE_DESTROY =
+            bool(SPAWNER_PERMISSIONS, "disableDestroy", false);
+    public final ConfigKey<Boolean> SPAWNER_PERMISSION_DISABLE_PLACE = bool(SPAWNER_PERMISSIONS, "disablePlace", false);
+    public final ConfigKey<Boolean> SPAWNER_PERMISSION_DISABLE_CHANGE =
+            bool(SPAWNER_PERMISSIONS, "disableChange", false);
+    public final ConfigKey<Integer> UPDATE_CONFIG_VERSION =
+            builder(UPDATE, "configVersion").def(CONFIG_VERSION).internal().formatter(new IntegerConfigValue());
+    public final ConfigKey<Boolean> UPDATE_CHECK_ENABLED =
+            builder(UPDATE_CHECK, "enabled").def(true).apply(AFTER_RELOAD).formatter(new BooleanConfigValue());
+    public final ConfigKey<Integer> UPDATE_CHECK_INTERVAL = builder(UPDATE_CHECK, "interval")
+            .def(24)
+            .apply(AFTER_RELOAD)
+            .formatter(new IntegerConfigValue(1, Integer.MAX_VALUE));
+    public final ConfigKey<Boolean> HOOK_SHOPGUIPLUS =
+            builder(HOOKS, "shopguiplus").def(true).apply(AFTER_RESTART).formatter(new BooleanConfigValue());
+
+    List<ConfigKey<?>> values() {
+        return registry.keys();
     }
 
-    PluginConfig(ConfigScope scope, String key, Object defaultValue, ConfigValueFormatter<?> formatter, String[] legacyKeys) {
-        this.path = scope.getPath() + key;
-        this.defaultValue = new Object[]{defaultValue};
-        this.formatter = formatter;
-        this.legacyKeys = legacyKeys;
-    }
-
-    public void init(FileConfiguration config, Integer initialVersion) {
-        this.config = config;
-
-        if (legacyKeys != null && legacyKeys.length > 0 && initialVersion != CONFIG_VERSION) {
-            int legacyKeyIndex = legacyKeys.length >= initialVersion ? initialVersion : legacyKeys.length;
-            String legacyKey = legacyKeys[legacyKeyIndex - 1];
-            config.addDefault(path, config.get(legacyKey));
-            config.set(legacyKey, null);
-        } else {
-            int defaultValueIndex = defaultValue.length >= initialVersion ? initialVersion : defaultValue.length;
-            Object defaultValue = this.defaultValue[defaultValueIndex - 1];
-            config.addDefault(path, defaultValue);
-        }
+    ConfigKey<?> byPath(String path) {
+        return values().stream()
+                .filter(key -> key.getPath().equalsIgnoreCase(path))
+                .findFirst()
+                .orElse(null);
     }
 }

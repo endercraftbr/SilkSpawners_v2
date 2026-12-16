@@ -1,24 +1,31 @@
 package de.corneliusmay.silkspawners.plugin.commands;
 
 import de.corneliusmay.silkspawners.plugin.commands.handler.SilkSpawnersCommand;
+import de.corneliusmay.silkspawners.plugin.entity.SpawnableEntities;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.EntityType;
+import org.weftkit.wiring.Wired;
 
-import java.util.Arrays;
-import java.util.Objects;
+@Wired
+class EntitiesCommand extends SilkSpawnersCommand {
 
-public class EntitiesCommand extends SilkSpawnersCommand {
-
-    public EntitiesCommand() {
+    EntitiesCommand() {
         super("entities", true);
     }
 
     @Override
     protected boolean execute(CommandSender sender, String[] args) {
-        if(args.length != 0) return invalidSyntax(sender);
+        if (args.length != 0) return invalidSyntax(sender);
 
-        sendMessage(sender, "MESSAGE", Arrays.toString(
-                Arrays.stream(EntityType.values()).filter(EntityType::isSpawnable).map(EntityType::getName).filter(Objects::nonNull).toArray()).replace("[", "").replace("]", ""));
+        sendMessage(
+                sender,
+                "MESSAGE",
+                SpawnableEntities.TYPES.stream()
+                        .map(EntityType::getName)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.joining(", ")));
 
         return true;
     }

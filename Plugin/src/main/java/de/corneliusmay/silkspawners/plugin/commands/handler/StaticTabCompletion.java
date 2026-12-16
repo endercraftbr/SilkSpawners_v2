@@ -1,8 +1,7 @@
 package de.corneliusmay.silkspawners.plugin.commands.handler;
 
-import org.bukkit.command.CommandSender;
-
 import java.util.List;
+import org.bukkit.command.CommandSender;
 
 public class StaticTabCompletion implements TabCompletion {
 
@@ -13,7 +12,7 @@ public class StaticTabCompletion implements TabCompletion {
     }
 
     @Override
-    public List<String> update(SilkSpawnersCommand command, CommandSender sender) {
+    public List<String> update(SilkSpawnersCommand command, CommandSender sender, String[] args) {
         return completions;
     }
 }

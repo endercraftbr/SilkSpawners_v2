@@ -1,6 +1,6 @@
 package de.corneliusmay.silkspawners.plugin.config;
 
-public enum ConfigScope {
+enum ConfigScope {
     MESSAGES("messages"),
     SPAWNER("spawner"),
     SPAWNER_ITEM("item", SPAWNER),
@@ -9,6 +9,7 @@ public enum ConfigScope {
     SPAWNER_PERMISSIONS("permission", SPAWNER),
     UPDATE("update"),
     UPDATE_CHECK("check", UPDATE),
+    HOOKS("hooks"),
     ;
 
     private final String name;

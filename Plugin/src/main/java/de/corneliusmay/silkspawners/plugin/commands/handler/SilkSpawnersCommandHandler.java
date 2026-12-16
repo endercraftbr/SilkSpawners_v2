@@ -1,72 +1,70 @@
 package de.corneliusmay.silkspawners.plugin.commands.handler;
 
-import de.corneliusmay.silkspawners.plugin.SilkSpawners;
+import de.corneliusmay.silkspawners.plugin.locale.LocaleHandler;
+import de.corneliusmay.silkspawners.plugin.message.InteractiveMessages;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.Getter;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.weftkit.wiring.Wired;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.stream.Collectors;
-
+@Wired
 public class SilkSpawnersCommandHandler implements CommandExecutor {
 
-    private final SilkSpawners plugin;
+    private final JavaPlugin plugin;
+
+    private final LocaleHandler locale;
+
+    private final InteractiveMessages interactive;
 
     @Getter(AccessLevel.PACKAGE)
     private final String mainCommand;
 
     private final SilkSpawnersCommand helpCommand;
 
-    private SilkSpawnersCommand defaultCommand;
-
     private final List<SilkSpawnersCommand> commands;
 
     private final SilkSpawnersTabCompleter tabCompleter;
 
-    public SilkSpawnersCommandHandler(SilkSpawners plugin, String command) {
+    public SilkSpawnersCommandHandler(
+            JavaPlugin plugin, LocaleHandler locale, InteractiveMessages interactive, String command) {
         this.plugin = plugin;
+        this.locale = locale;
+        this.interactive = interactive;
         this.mainCommand = command;
         this.commands = new ArrayList<>();
         this.tabCompleter = new SilkSpawnersTabCompleter(this);
         this.helpCommand = addHelpCommand();
-    }
-
-    public SilkSpawnersCommandHandler(SilkSpawners plugin, String command, SilkSpawnersCommand defaultCommand) {
-        this.plugin = plugin;
-        this.mainCommand = command;
-        this.commands = new ArrayList<>();
-        this.tabCompleter = new SilkSpawnersTabCompleter(this);
-        this.helpCommand = addHelpCommand();
-        this.defaultCommand = addDefaultCommand(defaultCommand);
     }
 
     @Override
     public boolean onCommand(CommandSender commandSender, Command c, String s, String[] args) {
-        if(args.length < 1) {
-            if(defaultCommand == null || !defaultCommand.hasPermission(commandSender)) return helpCommand.execute(commandSender, new String[0]);
-            else return defaultCommand.execute(commandSender, new String[0]);
-        }
+        if (args.length < 1) return helpCommand.execute(commandSender, new String[0]);
 
         SilkSpawnersCommand command = getCommand(args[0]);
-        if(command == null) {
-            commandSender.sendMessage(plugin.getLocale().getMessage("COMMAND_NOT_FOUND", getAvailableCommandsString(commandSender)));
+        if (command == null) {
+            commandSender.sendMessage(
+                    locale.getMessage("COMMAND_NOT_FOUND", getAvailableCommandsString(commandSender)));
             return false;
         }
 
-        if(!command.hasPermission(commandSender)) return command.insufficientPermission(commandSender);
+        if (!command.hasPermission(commandSender)) return command.insufficientPermission(commandSender);
 
         return command.execute(commandSender, Arrays.copyOfRange(args, 1, args.length));
     }
 
     public void addCommand(SilkSpawnersCommand command) {
-        if(getCommand(command.getCommand()) != null) return;
+        if (getCommand(command.getCommand()) != null) return;
         command.setCommandHandler(this);
-        command.setPlugin(plugin);
+        command.setLocale(locale);
+        command.setInteractive(interactive);
         commands.add(command);
     }
 
@@ -76,27 +74,32 @@ public class SilkSpawnersCommandHandler implements CommandExecutor {
         return help;
     }
 
-    private SilkSpawnersCommand addDefaultCommand(SilkSpawnersCommand command) {
-        addCommand(command);
-        return command;
-    }
-
     public void register() {
         PluginCommand command = plugin.getCommand(mainCommand);
-        if(command == null) throw new RuntimeException("Command is not registered in plugin.yml");
+        if (command == null) throw new RuntimeException("Command is not registered in plugin.yml");
         command.setExecutor(this);
         command.setTabCompleter(tabCompleter);
     }
 
     public SilkSpawnersCommand getCommand(String command) {
-        return commands.stream().filter(c -> c.getCommand().equalsIgnoreCase(command)).findFirst().orElse(null);
+        return commands.stream()
+                .filter(c -> c.getCommand().equalsIgnoreCase(command))
+                .findFirst()
+                .orElse(null);
     }
 
     public List<String> getCommands(CommandSender cs) {
-        return commands.stream().filter(c -> c.hasPermission(cs)).map(SilkSpawnersCommand::getCommand).collect(Collectors.toList());
+        return commands.stream()
+                .filter(c -> c.hasPermission(cs))
+                .map(SilkSpawnersCommand::getCommand)
+                .collect(Collectors.toList());
     }
 
     public String getAvailableCommandsString(CommandSender cs) {
-        return " - /" + mainCommand + " " + Arrays.toString(getCommands(cs).toArray(String[]::new)).replace("[", "").replace("]", "").replace(", ", "\n - /" + mainCommand + " ");
+        return " - /" + mainCommand + " "
+                + Arrays.toString(getCommands(cs).toArray(String[]::new))
+                        .replace("[", "")
+                        .replace("]", "")
+                        .replace(", ", "\n - /" + mainCommand + " ");
     }
 }
